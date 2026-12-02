@@ -24,8 +24,10 @@ const schema = z.object({
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
   CORS_ORIGIN: z.string().default('*'),
-  // Express 'trust proxy' hop count; 0 trusts no proxy.
-  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  // Express 'trust proxy' hop count; 0 trusts no proxy. Production defaults to 1 (one hosting proxy, e.g. Render).
+  TRUST_PROXY: z.coerce.number().int().min(0).default(isProd ? 1 : 0),
+  // start:prod loads the demo data when this is true and the database has no movies.
+  SEED_DEMO: z.stringbool().default(false),
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
   DEFAULT_TZ: z.string().default('Asia/Kolkata'),
   // How long POST /showtimes/:id/holds reserves seats during checkout.

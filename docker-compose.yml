@@ -28,6 +28,7 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@12345}
       AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-100}
+      TRUST_PROXY: ${TRUST_PROXY:-0} # no proxy in front locally (production otherwise defaults to 1)
     ports:
       - "3000:3000"
 

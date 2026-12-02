@@ -1,0 +1,37 @@
+# Render Blueprint: one free web service; the database is Neon (set DATABASE_URL in the dashboard).
+# See "Deployment" in README.md.
+services:
+  - type: web
+    name: movie-reservation-api
+    runtime: node
+    plan: free
+    region: singapore
+    # --include=dev: NODE_ENV=production below is also set at build time, which would make `npm ci`
+    # skip devDependencies and leave no `tsc` for the build.
+    buildCommand: npm ci --include=dev && npm run build
+    # Migrates, ensures the admin, loads demo data if SEED_DEMO=true and the DB has no movies, then serves.
+    # The background jobs (outbox emails, reminders, hold/payment expiry) run inside this process.
+    startCommand: npm run start:prod
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Neon DIRECT connection string (host without "-pooler"), e.g.
+      # postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=verify-full
+      - key: DATABASE_URL
+        sync: false
+      # Signs the 15-minute access JWTs. Refresh tokens need no secret: they are random and stored hashed.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Loads the demo catalogue and demo users (public passwords!) into an empty database. Set "false" for real use.
+      - key: SEED_DEMO
+        value: "true"
+      # Render puts one proxy in front of the app; the auth rate limit needs the real client IP.
+      - key: TRUST_PROXY
+        value: "1"

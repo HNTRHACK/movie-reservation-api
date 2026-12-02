@@ -10,11 +10,13 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
+    "start:prod": "node dist/start-prod.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts",
     "seed:admin": "tsx src/db/seed-admin.ts",
+    "seed:demo": "tsx src/db/seed-demo.ts",
     "test": "vitest run"
   },
   "dependencies": {
