@@ -1,0 +1,19 @@
+{
+  "name": "movie-reservation-qa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Independent black-box QA, load, and security test suite for Movie Reservation API",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "load": "tsx load/load-test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.12"
+  }
+}

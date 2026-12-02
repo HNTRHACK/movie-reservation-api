@@ -1,0 +1,331 @@
+# Example requests for every endpoint. Works with the VS Code "REST Client" extension (and the
+# JetBrains HTTP Client). Run `npm run seed` first. Requests are ordered so later ones reuse tokens
+# and ids captured by earlier ones (# @name ...). Names, emails and dates are generated
+# ($guid, $datetime), so the whole file can be run again without conflicts.
+# "# expect: NNN" marks requests that deliberately demonstrate an error; everything else returns 2xx.
+
+@base = http://localhost:3000
+@adminToken = {{adminLogin.response.body.token}}
+@userToken = {{userLogin.response.body.token}}
+@tomorrow = {{$datetime "YYYY-MM-DD" 1 d}}
+
+### Health check
+GET {{base}}/health
+
+### OpenAPI document (Swagger UI is at {{base}}/docs)
+GET {{base}}/docs/openapi.json
+
+# ============================================================== Auth
+
+### Sign up -> 201 { user, token, refreshToken }
+# @name signup
+POST {{base}}/auth/signup
+Content-Type: application/json
+
+{ "name": "New Person", "email": "new.person.{{$guid}}@example.com", "password": "Sup3r-secret" }
+
+### Log in as a seeded user -> 15-minute access token + refresh token
+# @name userLogin
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "asha@example.com", "password": "Password@123" }
+
+### Log in as the seeded admin
+# @name adminLogin
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "admin@example.com", "password": "Admin@12345" }
+
+### Who am I
+GET {{base}}/auth/me
+Authorization: Bearer {{userToken}}
+
+### Refresh: swap the refresh token for a new pair (the old refresh token stops working)
+# @name refreshed
+POST {{base}}/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{userLogin.response.body.refreshToken}}" }
+
+### Reusing the old (rotated) refresh token -> 401 and the whole login is revoked
+# expect: 401
+POST {{base}}/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{userLogin.response.body.refreshToken}}" }
+
+### Log out: revoke a refresh token -> 204
+POST {{base}}/auth/logout
+Content-Type: application/json
+
+{ "refreshToken": "{{refreshed.response.body.refreshToken}}" }
+
+# ============================================================== Public browsing
+
+### List movies (filters: genre = name or id, search = title substring; paginated)
+GET {{base}}/movies?genre=Sci-Fi&search=orbit&page=1&limit=20
+
+### One movie
+GET {{base}}/movies/1
+
+### Genres
+GET {{base}}/genres
+
+### Movies with their showtimes on a date (local date in Asia/Kolkata unless tz is given)
+# @name byDate
+GET {{base}}/showtimes?date={{tomorrow}}&tz=Asia/Kolkata
+
+### Seat map for a showtime (status available | taken | held, price per seat)
+# @name seatMap
+GET {{base}}/showtimes/{{byDate.response.body.data[0].showtimes[0].id}}/seats
+
+# ============================================================== Booking: hold -> reserve -> pay
+
+### Hold seats during checkout (8 minutes by default) -> holdId + expiresAt
+# @name hold
+POST {{base}}/showtimes/{{seatMap.response.body.showtime.id}}/holds
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{ "seatIds": [{{seatMap.response.body.seats[12].id}}, {{seatMap.response.body.seats[13].id}}] }
+
+### Turn the hold into a reservation (status pending_payment, seats blocked until paymentDueAt)
+# @name fromHold
+POST {{base}}/reservations
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{ "holdId": "{{hold.response.body.holdId}}" }
+
+### Pay for it (mock provider: declines amounts ending in .13) -> confirmed
+POST {{base}}/reservations/{{fromHold.response.body.reservation.id}}/pay
+Authorization: Bearer {{userToken}}
+Idempotency-Key: pay-{{fromHold.response.body.reservation.id}}
+Content-Type: application/json
+
+{}
+
+### Same Idempotency-Key again -> the stored response is replayed (Idempotent-Replayed: true), no second charge
+POST {{base}}/reservations/{{fromHold.response.body.reservation.id}}/pay
+Authorization: Bearer {{userToken}}
+Idempotency-Key: pay-{{fromHold.response.body.reservation.id}}
+Content-Type: application/json
+
+{}
+
+### One of my reservations (with payment and refund details)
+GET {{base}}/reservations/{{fromHold.response.body.reservation.id}}
+Authorization: Bearer {{userToken}}
+
+### Cancel it before the show -> cancelled, refund recorded
+DELETE {{base}}/reservations/{{fromHold.response.body.reservation.id}}
+Authorization: Bearer {{userToken}}
+
+### Hold, then release the hold early -> 204
+# @name hold2
+POST {{base}}/showtimes/{{seatMap.response.body.showtime.id}}/holds
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{ "seatIds": [{{seatMap.response.body.seats[14].id}}] }
+
+###
+DELETE {{base}}/holds/{{hold2.response.body.holdId}}
+Authorization: Bearer {{userToken}}
+
+# ============================================================== Booking: reserve seats directly
+
+### Reserve seats (201 pending_payment; 409 SEATS_TAKEN lists seats already taken; max 10 seats)
+# @name reserve
+POST {{base}}/reservations
+Authorization: Bearer {{userToken}}
+Idempotency-Key: book-{{$guid}}
+Content-Type: application/json
+
+{
+  "showtimeId": {{seatMap.response.body.showtime.id}},
+  "seatIds": [{{seatMap.response.body.seats[10].id}}, {{seatMap.response.body.seats[11].id}}]
+}
+
+### My reservations (scope = upcoming | past | all)
+GET {{base}}/reservations/me?scope=upcoming&page=1&limit=20
+Authorization: Bearer {{userToken}}
+
+### Cancel my reservation (unpaid, so no refund)
+DELETE {{base}}/reservations/{{reserve.response.body.reservation.id}}
+Authorization: Bearer {{userToken}}
+
+# ============================================================== Admin: users
+
+### Promote / demote a user (admins cannot demote themselves)
+PATCH {{base}}/admin/users/{{signup.response.body.user.id}}/role
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "role": "admin" }
+
+# ============================================================== Admin: genres
+
+### Create genre
+# @name newGenre
+POST {{base}}/admin/genres
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Documentary {{$guid}}" }
+
+### Rename genre
+PATCH {{base}}/admin/genres/{{newGenre.response.body.genre.id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Docs {{$guid}}" }
+
+### Delete genre (movies are untagged)
+DELETE {{base}}/admin/genres/{{newGenre.response.body.genre.id}}
+Authorization: Bearer {{adminToken}}
+
+# ============================================================== Admin: movies
+
+### List movies, including soft-deleted ones
+GET {{base}}/admin/movies?page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+### Create movie
+# @name newMovie
+POST {{base}}/admin/movies
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "title": "The Quiet Harbour",
+  "description": "A harbour master keeps a secret.",
+  "posterUrl": "https://posters.example.com/harbour.jpg",
+  "durationMinutes": 112,
+  "rating": "UA",
+  "releaseDate": "2026-11-20",
+  "genreIds": [3]
+}
+
+### Get one movie (admin view includes deletedAt)
+GET {{base}}/admin/movies/{{newMovie.response.body.movie.id}}
+Authorization: Bearer {{adminToken}}
+
+### Update movie (partial; genreIds replaces the set; null clears a nullable field)
+PATCH {{base}}/admin/movies/{{newMovie.response.body.movie.id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "rating": "U", "genreIds": [3, 2] }
+
+# ============================================================== Admin: halls & seats
+
+### List halls (capacity and seat counts by type)
+GET {{base}}/admin/halls
+Authorization: Bearer {{adminToken}}
+
+### Create hall: seats are generated (back reclinerRows = recliner, premiumRows in front = premium)
+# @name newHall
+POST {{base}}/admin/halls
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Hall {{$guid}}", "totalRows": 8, "seatsPerRow": 12, "premiumRows": 2, "reclinerRows": 1 }
+
+### Get hall with its seats
+GET {{base}}/admin/halls/{{newHall.response.body.hall.id}}
+Authorization: Bearer {{adminToken}}
+
+### Rename hall (layout is fixed once created)
+PATCH {{base}}/admin/halls/{{newHall.response.body.hall.id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Dolby {{$guid}}" }
+
+### Change one seat's type
+PATCH {{base}}/admin/halls/{{newHall.response.body.hall.id}}/seats/{{newHall.response.body.hall.seats[0].id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "type": "premium" }
+
+# ============================================================== Admin: showtimes
+
+### Create showtime 30 days out (endsAt = start + duration + 15 min, computed server-side)
+# @name newShowtime
+POST {{base}}/admin/showtimes
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "movieId": {{newMovie.response.body.movie.id}},
+  "hallId": {{newHall.response.body.hall.id}},
+  "startsAt": "{{$datetime iso8601 30 d}}",
+  "basePrice": 220
+}
+
+### Same hall, overlapping time -> 409 SHOWTIME_OVERLAP (lists the clashing showtime)
+# expect: 409
+POST {{base}}/admin/showtimes
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "movieId": {{newMovie.response.body.movie.id}},
+  "hallId": {{newHall.response.body.hall.id}},
+  "startsAt": "{{newShowtime.response.body.showtime.startsAt}}",
+  "basePrice": 220
+}
+
+### List showtimes (from/to are local dates; filters movieId, hallId, status)
+GET {{base}}/admin/showtimes?hallId={{newHall.response.body.hall.id}}
+Authorization: Bearer {{adminToken}}
+
+### Get one showtime
+GET {{base}}/admin/showtimes/{{newShowtime.response.body.showtime.id}}
+Authorization: Bearer {{adminToken}}
+
+### Update showtime (reprice / reschedule; overlap still enforced)
+PATCH {{base}}/admin/showtimes/{{newShowtime.response.body.showtime.id}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "basePrice": 250 }
+
+### Cancel ("delete") showtime: 409 if it has reservations
+DELETE {{base}}/admin/showtimes/{{newShowtime.response.body.showtime.id}}
+Authorization: Bearer {{adminToken}}
+
+### Delete hall -> 409 IN_USE, because a (now cancelled) showtime still refers to it
+# expect: 409
+DELETE {{base}}/admin/halls/{{newHall.response.body.hall.id}}
+Authorization: Bearer {{adminToken}}
+
+### Soft-delete movie (409 if a future showtime has reservations)
+DELETE {{base}}/admin/movies/{{newMovie.response.body.movie.id}}
+Authorization: Bearer {{adminToken}}
+
+# ============================================================== Admin: reservations & reports
+
+### All reservations (filters: showtimeId, movieId, userId, status, from/to on showtime date)
+GET {{base}}/admin/reservations?status=confirmed&page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+### Revenue by day: captured payments minus refunds (also groupBy=movie | hall)
+GET {{base}}/admin/reports/revenue?groupBy=day
+Authorization: Bearer {{adminToken}}
+
+### Revenue by movie for the next 7 days
+GET {{base}}/admin/reports/revenue?from={{$datetime "YYYY-MM-DD"}}&to={{$datetime "YYYY-MM-DD" 7 d}}&groupBy=movie
+Authorization: Bearer {{adminToken}}
+
+### Occupancy per showtime (+ summary; paginated)
+GET {{base}}/admin/reports/occupancy?from={{$datetime "YYYY-MM-DD"}}&to={{$datetime "YYYY-MM-DD" 7 d}}&page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+### Top movies by revenue
+GET {{base}}/admin/reports/top-movies?from={{$datetime "YYYY-MM-DD"}}&to={{$datetime "YYYY-MM-DD" 7 d}}&limit=5
+Authorization: Bearer {{adminToken}}
